@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Silver Sky Car</title>
+<meta name="claude:search" content="A 3D flying car game. Steer a silver sports car through glowing rings above a city, with keyboard or touch buttons. A simple arcade flight driving game.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#8fb8d8;font-family:system-ui,sans-serif}
+canvas{position:fixed;inset:0;display:block}
+#hud{position:fixed;top:0;left:0;padding:calc(12px + env(safe-area-inset-top,0px)) 16px;color:#10202e;font-weight:600}
+#pad{position:fixed;bottom:0;left:0;right:0;padding:12px 12px calc(12px + env(safe-area-inset-bottom,0px));display:flex;justify-content:space-between}
+button{width:58px;height:58px;margin:3px;border:0;border-radius:50%;background:#10202ecc;color:#fff;font-size:20px;touch-action:none;user-select:none}
+</style>
+</head>
+<body>
+<div id="hud"><div id="info"></div><small>Arrows/WASD: steer and climb. Space: boost.</small></div>
+<div id="pad">
+ <div><button data-k="ArrowLeft" aria-label="Turn left">◀</button><button data-k="ArrowRight" aria-label="Turn right">▶</button></div>
+ <div><button data-k="ArrowUp" aria-label="Climb">▲</button><button data-k="ArrowDown" aria-label="Descend">▼</button><button data-k="Space" aria-label="Boost">⚡</button></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const R=new THREE.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(R.domElement);
+const S=new THREE.Scene();S.background=new THREE.Color(0x8fb8d8);S.fog=new THREE.Fog(0x8fb8d8,80,320);
+const C=new THREE.PerspectiveCamera(65,1,.1,600);
+function size(){R.setSize(innerWidth,innerHeight);C.aspect=innerWidth/innerHeight;C.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+S.add(new THREE.HemisphereLight(0xffffff,0x445566,.9));
+const sun=new THREE.DirectionalLight(0xffffff,.8);sun.position.set(5,10,4);S.add(sun);
+
+const mat=(color,metalness=0,roughness=.6,emissive=0)=>new THREE.MeshStandardMaterial({color,metalness,roughness,emissive});
+const silver=mat(0xd8dde2,.65,.25,0x222428),glass=mat(0x14222e,.5,.1),black=mat(0x15171a),
+ glow=mat(0x66ddff,0,1,0x33bbff),red=mat(0xff3333,0,1,0xaa0000),white=mat(0xffffff,0,1,0xaaaaaa);
+
+// Car: side profile extruded to width. The nose points toward -z.
+const car=new THREE.Group(),body=new THREE.Group();car.add(body);S.add(car);
+function profile(pts,width,m){
+ const s=new THREE.Shape();s.moveTo(...pts[0]);pts.slice(1).forEach(p=>s.lineTo(...p));
+ const g=new THREE.ExtrudeGeometry(s,{depth:width,bevelThickness:.12,bevelSize:.1,bevelSegments:3});
+ g.translate(0,0,-width/2);g.rotateY(Math.PI/2);
+ const o=new THREE.Mesh(g,m);body.add(o);return o;
+}
+profile([[-2.2,0],[2.3,0],[2.4,.45],[1.5,.7],[-1.6,.75],[-2.3,.55]],1.8,silver);
+profile([[-1,.8],[1,.8],[.3,1.25],[-.55,1.25]],1.3,glass);
+function box(w,h,d,m,x,y,z,parent=body){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);parent.add(o);return o}
+box(1.9,.08,.35,black,0,.92,2.1);box(.1,.25,.2,black,-.6,.8,2.1);box(.1,.25,.2,black,.6,.8,2.1);
+[-.6,.6].forEach(x=>{box(.45,.1,.1,white,x,.42,-2.46);box(.5,.1,.1,red,x,.5,2.4)});
+const flames=[];
+[-1.08,1.08].forEach(x=>[-1.45,1.5].forEach(z=>{
+ // wheels folded flat as hover pods
+ const w=new THREE.Mesh(new THREE.CylinderGeometry(.48,.48,.25,24),black);w.position.set(x*1.12,0,z);body.add(w);
+ const r=new THREE.Mesh(new THREE.TorusGeometry(.32,.07,8,24),glow);r.rotation.x=Math.PI/2;r.position.set(x*1.12,-.15,z);body.add(r);
+}));
+[-.5,.5].forEach(x=>{const f=new THREE.Mesh(new THREE.ConeGeometry(.18,1,12),glow);f.rotation.x=Math.PI/2;f.position.set(x,.25,2.9);body.add(f);flames.push(f)});
+
+// World
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(2000,2000),mat(0x3d4a55));ground.rotation.x=-Math.PI/2;S.add(ground);
+const towers=[];
+for(let i=0;i<160;i++){
+ const h=rnd(6,32),t=box(rnd(4,9),h,rnd(4,9),mat([0x5b6b7c,0x78889a,0x4a596b][i%3]),rnd(-120,120),h/2,rnd(-400,20),S);
+ towers.push(t);
+}
+const rings=[];
+for(let i=0;i<8;i++){const r=new THREE.Mesh(new THREE.TorusGeometry(5,.35,10,40),mat(0xffc21c,0,1,0xaa7700));S.add(r);rings.push(r)}
+
+let score,best=0,speed,yaw,msg='';
+const keys={};
+addEventListener('keydown',e=>{keys[e.code]=true;if(/Arrow|Space/.test(e.code))e.preventDefault()});
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('blur',()=>Object.keys(keys).forEach(k=>keys[k]=false));
+document.querySelectorAll('button').forEach(b=>{
+ b.onpointerdown=()=>keys[b.dataset.k]=true;
+ b.onpointerup=b.onpointerleave=b.onpointercancel=()=>keys[b.dataset.k]=false;
+});
+function place(r,z){r.position.set(rnd(-25,25),rnd(14,40),z)}
+function reset(){
+ score=0;yaw=0;speed=28;car.position.set(0,20,0);
+ rings.forEach((r,i)=>place(r,-60-i*55));
+}
+reset();
+const down=(a,b)=>keys[a]||keys[b]?1:0;
+const clock=new THREE.Clock(),cam=new THREE.Vector3(0,24,12);
+function loop(){
+ const dt=Math.min(clock.getDelta(),.05),p=car.position;
+ const turn=down('ArrowLeft','KeyA')-down('ArrowRight','KeyD');
+ const lift=down('ArrowUp','KeyW')-down('ArrowDown','KeyS');
+ yaw=THREE.MathUtils.clamp(yaw+turn*1.6*dt,-.9,.9);
+ if(!turn)yaw*=1-dt;
+ speed+=((keys.Space?60:28)-speed)*dt*3;
+ p.x=THREE.MathUtils.clamp(p.x-Math.sin(yaw)*speed*dt,-100,100);
+ p.z-=Math.cos(yaw)*speed*dt;
+ p.y=THREE.MathUtils.clamp(p.y+lift*16*dt,1.5,55);
+ car.rotation.y=yaw;
+ body.rotation.z+=(turn*.45-body.rotation.z)*dt*5;
+ body.rotation.x+=(lift*.25-body.rotation.x)*dt*5;
+ flames.forEach(f=>f.scale.y=(keys.Space?2:1)*rnd(.8,1.1));
+ ground.position.z=p.z;
+ rings.forEach(r=>{
+  const gap=p.z-r.position.z;
+  if(gap<0){
+   if(Math.hypot(p.x-r.position.x,p.y-r.position.y)<5){score++;best=Math.max(best,score);msg='Ring!'}else msg='Missed';
+   place(r,r.position.z-440);
+  }
+ });
+ towers.forEach(t=>{
+  const g=t.geometry.parameters;
+  if(t.position.z>p.z+30){t.position.z-=420;t.position.x=p.x+rnd(-120,120)}
+  if(Math.abs(p.x-t.position.x)<g.width/2+1&&Math.abs(p.z-t.position.z)<g.depth/2+2&&p.y<g.height){reset();msg='Crashed! Try again'}
+ });
+ cam.lerp(new THREE.Vector3(p.x+Math.sin(yaw)*11,p.y+4,p.z+Math.cos(yaw)*11),1-Math.exp(-6*dt));
+ if(cam.distanceTo(p)>30)cam.set(p.x,p.y+4,p.z+11);
+ C.position.copy(cam);C.lookAt(p.x,p.y+1,p.z-5);
+ document.getElementById('info').textContent=`Rings ${score}  |  Best ${best}  |  ${Math.round(speed*4)} km/h  ${msg}`;
+ R.render(S,C);requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
